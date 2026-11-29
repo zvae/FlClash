@@ -236,50 +236,43 @@ def apply_windows(root: Path, config: dict[str, object], changed: list[str]) -> 
     )
 
 
-UPDATE_ASSET_BODY = release_names.update_asset_hook()
-UPDATE_CHECKSUMS_BODY = release_names.UPDATE_CHECKSUMS_HOOK
-
-# Upstream has moved these helpers between app_update.dart (v0.9.4 and earlier)
-# and release_asset.dart (later), and changed releaseAssetName's signature. Patch
-# whichever definition is present at either site instead of matching one layout.
-UPDATE_HOOKS = (
-    (
-        r'String updateAssetName\(String tag, SelfUpdateAsset asset\) \{[\s\S]*?\n\}',
-        UPDATE_ASSET_BODY,
-        'updateAssetName',
-    ),
-    (
-        r'String updateChecksumsName\(String tag\) \{[\s\S]*?\n\}',
-        UPDATE_CHECKSUMS_BODY,
-        'updateChecksumsName',
-    ),
-)
 UPDATE_HOOK_FILES = ('lib/common/app_update.dart', 'lib/common/release_asset.dart')
 
 
-def adapt_release_names(root: Path, config: dict[str, object], changed: list[str]) -> None:
-    """Make the branded app look for this pipeline's artifact names.
+def update_hooks(config: dict[str, object]) -> tuple[tuple[str, str, str], ...]:
+    definitions = (
+        (
+            'updateAssetName',
+            r'String\s+tag\s*,\s*SelfUpdateAsset\s+asset',
+            release_names.update_asset_hook(str(config['appName'])),
+        ),
+        ('updateChecksumsName', r'String\s+tag', release_names.UPDATE_CHECKSUMS_HOOK),
+    )
+    return tuple(
+        (
+            rf'\bString\s+{name}\s*\(\s*{parameters}\s*,?\s*\)\s*'
+            r'(?:\{[\s\S]*?^\}|=>[^;]*;)',
+            body,
+            name,
+        )
+        for name, parameters, body in definitions
+    )
 
-    Returns without changes on upstream trees that still use the inline
-    releaseAssetName(tag, suffix) helper: that helper already reads `appName`,
-    which apply_links rewrites, so the names follow the brand on their own.
-    """
-    if not (root / 'lib/common/release_asset.dart').exists():
-        return
+
+def adapt_release_names(root: Path, config: dict[str, object], changed: list[str]) -> None:
+    """Patch known naming APIs without depending on which file owns each hook."""
     substitute(
         root / 'lib/common/release_asset.dart',
         r'^const releaseFilePrefix = .*;$',
         f"const releaseFilePrefix = '{config['appName']}';",
         changed,
         root,
+        required=False,
+        quiet=True,
     )
-    for pattern, body, label in UPDATE_HOOKS:
-        adapted = [
+    for pattern, body, _ in update_hooks(config):
+        for path in UPDATE_HOOK_FILES:
             substitute(root / path, pattern, body, changed, root, required=False, quiet=True)
-            for path in UPDATE_HOOK_FILES
-        ]
-        if not any(adapted):
-            print(f'branding: no {label} hook found to adapt; keeping upstream naming', file=sys.stderr)
 
 
 def apply_links(root: Path, config: dict[str, object], changed: list[str]) -> None:
@@ -423,12 +416,7 @@ def read_version(root: Path) -> tuple[str, str]:
 
 
 def verify_branding(root: Path, config: dict[str, object], platform: str) -> None:
-    """Fail before a release is cut when a required brand substitution did not land.
-
-    Hook adaptations use required=False so an upstream refactor cannot crash the
-    build outright; this check is what turns a missed adaptation into a clear,
-    early error instead of a silently mis-named release.
-    """
+    """Verify required substitutions and supported naming APIs before publishing."""
     app_name = str(config['appName'])
 
     def expect(path: Path, pattern: str, label: str) -> None:
@@ -446,25 +434,28 @@ def verify_branding(root: Path, config: dict[str, object], platform: str) -> Non
         f"repository={config['repository']}",
     )
 
-    # An upstream tree without release_asset.dart uses the inline helper that
-    # reads `appName` directly, so the two constants above are the whole story.
-    if (root / 'lib/common/release_asset.dart').exists():
+    hook_sources = {
+        path: (root / path).read_text(encoding='utf-8')
+        for path in UPDATE_HOOK_FILES if (root / path).exists()
+    }
+    modern_api = (root / 'lib/common/release_asset.dart').exists() or any(
+        re.search(r'\bupdate(?:Asset|Checksums)Name\s*\(', source)
+        for source in hook_sources.values()
+    )
+    if modern_api:
+        for _, body, label in update_hooks(config):
+            if not any(body in source for source in hook_sources.values()):
+                raise SystemExit(
+                    f'branding verify: {label} could not be adapted in '
+                    f'{", ".join(UPDATE_HOOK_FILES)}; upstream changed its release naming API'
+                )
+    else:
         expect(
-            root / 'lib/common/release_asset.dart',
-            rf"^const releaseFilePrefix = '{re.escape(app_name)}';$",
-            f'releaseFilePrefix={app_name}',
+            root / 'lib/common/app_update.dart',
+            r'String\s+releaseAssetName\s*\(\s*String\s+tag\s*,\s*String\s+suffix\s*\)'
+            r'\s*\{[^}]*return\s+[\'\"]\$appName-\$version-\$suffix[\'\"];',
+            'supported legacy releaseAssetName(tag, suffix)',
         )
-        hooked = any(
-            (root / path).exists()
-            and UPDATE_ASSET_BODY in (root / path).read_text(encoding='utf-8')
-            and UPDATE_CHECKSUMS_BODY in (root / path).read_text(encoding='utf-8')
-            for path in UPDATE_HOOK_FILES
-        )
-        if not hooked:
-            raise SystemExit(
-                'branding verify: no branded update-name hooks found in app_update.dart or '
-                'release_asset.dart; upstream changed its release naming API'
-            )
 
     if platform in ('android', 'all'):
         expect(

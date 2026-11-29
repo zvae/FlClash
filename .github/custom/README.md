@@ -65,13 +65,21 @@ The branding script also aligns in-app update names with this pipeline: `FlFly-<
 (using the configured app name), Android's `arm64-v8a`, `armeabi-v7a` and `x86_64` ABI names, and bare `SHA256SUMS`.
 Upstream tags with the newer release-line naming API are patched at the update entry points as well; changing the
 display name alone does not change their independently generated asset names. Those hooks moved files and changed
-signature across upstream versions, so the patch is tried at both entry points and treated as optional: a missing hook
-cannot fail the build on its own. Instead, `apply.py` verifies every required brand substitution on disk before it
-succeeds, and a tree whose naming API is no longer recognised is rejected with an explicit error at prepare time.
+signature across upstream versions, so each hook is adapted independently in either file, including multiline and
+arrow definitions. Generated hooks carry their own brand prefix: `release_asset.dart` also runs on the plain Dart VM
+and must not import the Flutter application constants. `apply.py` verifies each required hook before it succeeds;
+an unrecognised naming API is rejected with the hook name at prepare time.
 
 `release_names.py` is the single source of truth for artifact names. `apply.py` generates the client ABI map from it,
 and `manifest.py` requires the published set to match it exactly. An ABI or platform rename therefore has to be made
 in one place, and a mismatch between what the app downloads and what the release publishes fails the gate.
+
+Before any platform builds, `Validate branded sources` checks the exact release commit with the upstream-pinned
+Flutter SDK: `flutter pub get`, `flutter analyze --no-fatal-infos`, and the release script tests. The tests execute
+the actual branded `release_asset.dart` on the plain Dart VM and compare update names for every published platform
+and ABI with `expected_assets`, including Windows setup and portable files, version tags, and `SHA256SUMS`. Legacy
+trees without that file are covered by fixture checks and analysis. An incompatible upstream change therefore stops
+before the Android, Windows and macOS build jobs start.
 
 Icons are opt-in. `replaceIcon: false`, a missing image, an image under 512 px, a non-square image, or a missing Pillow
 install all keep the upstream icons and let the build continue. Renaming the app never regenerates icons.
@@ -149,6 +157,16 @@ approved again; until then the token keeps the old set and the push is rejected 
 The `credentials` job fails the run before any build when a required secret is missing, and names every missing entry.
 
 ## Local checks
+
+The Python fixture tests need no Flutter, Dart, Go, Rust, or packaging tools and only write to temporary directories:
+
+```bash
+python3 -B -m unittest discover -s .github/custom/tests -v
+```
+
+The Dart execution checks are enabled only in CI with `CHECK_DART_CONTRACTS=true` and
+`BRANDED_SOURCE_ROOT` pointing at the branded release checkout. The remaining commands below change the checkout or
+need platform build/signing tools; they are not required to run the Python tests:
 
 ```bash
 python3 .github/custom/apply.py --platform all

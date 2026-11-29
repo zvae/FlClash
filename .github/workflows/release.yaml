@@ -84,6 +84,9 @@ jobs:
       - name: Install icon tooling
         run: python3 -m pip install --disable-pip-version-check --quiet pillow
 
+      - name: Test release scripts
+        run: python3 -B -m unittest discover -s .github/custom/tests -v
+
       - name: Prepare release ref
         id: prepare
         env:
@@ -226,6 +229,39 @@ jobs:
           emit signing_mode "$(jq -r '.signingMode' "$brand")"
           echo "releasing $(jq -r '.appName' "$brand") $version as $tag ($(jq -r '.signingMode' "$brand"))"
 
+  validate:
+    name: Validate branded sources
+    needs: [prepare]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ needs.prepare.outputs.mirror_sha }}
+          submodules: recursive
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ needs.prepare.outputs.flutter_version }}
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze branded sources
+        run: flutter analyze --no-fatal-infos
+
+      - name: Verify update names against published artifacts
+        env:
+          CHECK_DART_CONTRACTS: 'true'
+          BRANDED_SOURCE_ROOT: ${{ github.workspace }}
+        run: python3 -B -m unittest discover -s .github/custom/tests -v
+
   credentials:
     name: Signing credentials
     needs: [prepare]
@@ -275,7 +311,7 @@ jobs:
 
   android:
     name: Android
-    needs: [prepare, credentials]
+    needs: [prepare, credentials, validate]
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -284,7 +320,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
-          ref: ${{ needs.prepare.outputs.mirror_ref }}
+          ref: ${{ needs.prepare.outputs.mirror_sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           submodules: recursive
 
@@ -372,7 +408,7 @@ jobs:
 
   windows:
     name: Windows
-    needs: [prepare, credentials]
+    needs: [prepare, credentials, validate]
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: windows-2022
     timeout-minutes: 180
@@ -381,7 +417,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
-          ref: ${{ needs.prepare.outputs.mirror_ref }}
+          ref: ${{ needs.prepare.outputs.mirror_sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           submodules: recursive
 
@@ -452,7 +488,7 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }}
-    needs: [prepare, credentials]
+    needs: [prepare, credentials, validate]
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
@@ -469,7 +505,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository }}
-          ref: ${{ needs.prepare.outputs.mirror_ref }}
+          ref: ${{ needs.prepare.outputs.mirror_sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           submodules: recursive
 

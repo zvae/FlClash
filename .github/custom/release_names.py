@@ -9,6 +9,8 @@ that the two sides still agree.
 
 from __future__ import annotations
 
+import json
+
 # Flutter's --split-per-abi suffix, which android_verify.sh stages verbatim and
 # the branded client must request for the checksum lookup to succeed.
 ANDROID_ABIS = ('arm64-v8a', 'armeabi-v7a', 'x86_64')
@@ -37,7 +39,7 @@ def expected_assets(app: str, version: str) -> set[str]:
     return names
 
 
-def update_asset_hook() -> str:
+def update_asset_hook(app_name: str) -> str:
     """Dart body for updateAssetName, with the ABI map generated from ARCH_TO_ABI.
 
     The switch keys on (os, arch), not just arch: amd64 is x86_64 on Android but
@@ -47,14 +49,17 @@ def update_asset_hook() -> str:
         f"    (ReleaseOs.android, ReleaseArch.{arch}) => '{abi}',"
         for arch, abi in ARCH_TO_ABI.items()
     )
+    prefix = json.dumps(app_name, ensure_ascii=False)[1:-1]
+    prefix = prefix.replace(r'\"', '"').replace("'", r"\'").replace('$', r'\$')
     return (
         'String updateAssetName(String tag, SelfUpdateAsset asset) {\n'
+        f"  const prefix = '{prefix}';\n"
         '  final arch = switch ((asset.os, asset.arch)) {\n'
         f'{cases}\n'
         '    (_, final other) => other.name,\n'
         '  };\n'
         '  final version = releaseVersionOfTag(tag);\n'
-        "  return '$appName-$version-${asset.os.name}-$arch.${asset.extension}';\n"
+        "  return '$prefix-$version-${asset.os.name}-$arch.${asset.extension}';\n"
         '}'
     )
 
