@@ -23,6 +23,12 @@ The workflow must live on the repository's default branch: GitHub only schedules
 only lists those in the manual dispatch menu. Every run also reads this directory from the default branch, so the
 branding and signing scripts that shape a release are exactly the ones merged there.
 
+Generated mirror commits carry `[skip ci]` so their GitHub App push does not also start upstream's push workflows.
+Those workflows come from the upstream tag and still test upstream's fixed app name and artifact names; the default
+branch's `release-mirror/**` exclusion does not travel into that tree. GitHub's skip marker does not affect this
+already-running release workflow. Normal branch pushes still run the full development checks, while the release
+workflow analyzes the branded commit, tests its update names, and builds and verifies every platform.
+
 ## Tag policy
 
 The release tag is the upstream tag, byte for byte. Nothing is prefixed, suffixed, or rebuilt from a version number.

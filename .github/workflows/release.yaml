@@ -175,7 +175,7 @@ jobs:
             # that as a deletion; put the gitlink back before committing.
             submodule_sha=$(git rev-parse "refs/tags/upstream/$tag:core/Clash.Meta")
             git update-index --add --cacheinfo 160000 "$submodule_sha" core/Clash.Meta
-            git commit --quiet -m "chore(release): build $tag" \
+            git commit --quiet -m "chore(release): build $tag [skip ci]" \
               -m "Upstream-Repository: $UPSTREAM_REPOSITORY" \
               -m "Upstream-Tag: $tag" \
               -m "Upstream-Commit: $upstream_sha"
