@@ -250,7 +250,7 @@ jobs:
           set -euo pipefail
           bundle=concord/assets/ca-certificates.crt
           curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
-          echo "$CA_BUNDLE_SHA256  $bundle" | shasum -a 256 -c -
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
