@@ -324,10 +324,10 @@ void main() {
   });
 
   group('CoreAction', () {
-    test('reports a network change to the Core only while connected', () async {
+    test('reports soft network changes only while connected', () async {
       final mocks = coreMocks();
       when(
-        () => mocks.api.updateNetwork(interfaceChanged: true),
+        () => mocks.api.updateNetwork(interfaceChanged: false),
       ).thenAnswer((_) async {});
       final container = ProviderContainer(
         overrides: [coreHandlerProvider.overrideWithValue(mocks.controller)],
@@ -336,14 +336,15 @@ void main() {
       final action = container.read(coreActionProvider.notifier);
 
       await action.reportNetworkChange();
-      verifyNever(() => mocks.api.updateNetwork(interfaceChanged: true));
+      verifyNever(() => mocks.api.updateNetwork(interfaceChanged: false));
 
       container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
       await action.reportNetworkChange();
-      verify(() => mocks.api.updateNetwork(interfaceChanged: true)).called(1);
+      verify(() => mocks.api.updateNetwork(interfaceChanged: false)).called(1);
+      verifyNever(() => mocks.api.updateNetwork(interfaceChanged: true));
 
       when(
-        () => mocks.api.updateNetwork(interfaceChanged: true),
+        () => mocks.api.updateNetwork(interfaceChanged: false),
       ).thenThrow(StateError('disconnected'));
       await expectLater(action.reportNetworkChange(), completes);
     });

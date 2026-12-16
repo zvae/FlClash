@@ -93,7 +93,7 @@ class CoreAction extends _$CoreAction {
       return;
     }
     try {
-      await _core.api.updateNetwork(interfaceChanged: true);
+      await _core.api.updateNetwork(interfaceChanged: false);
     } catch (error) {
       commonPrint.log(
         'reportNetworkChange error: $error',
