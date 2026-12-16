@@ -123,9 +123,9 @@ def fetch_upstream_notes(repository: str, tag: str) -> str:
     if token:
         headers['Authorization'] = f'Bearer {token}'
 
-    def get(url: str) -> str | None:
+    def get(url: str, accept: str = 'application/vnd.github+json') -> str | None:
         try:
-            request = urllib.request.Request(url, headers=headers)
+            request = urllib.request.Request(url, headers=dict(headers, Accept=accept))
             with urllib.request.urlopen(request, timeout=10) as response:
                 return response.read().decode('utf-8')
         except (OSError, UnicodeError):
@@ -145,7 +145,10 @@ def fetch_upstream_notes(repository: str, tag: str) -> str:
         if block:
             return block.group(1).strip()
 
-    changelog = get(f'https://raw.githubusercontent.com/{repository}/main/CHANGELOG.md')
+    changelog = get(
+        f'https://api.github.com/repos/{repository}/contents/CHANGELOG.md?ref={tag}',
+        accept='application/vnd.github.raw+json',
+    )
     if changelog:
         section = re.search(rf'^## {re.escape(tag)}[^\n]*\n(.*?)(?=^## |\Z)', changelog, re.S | re.M)
         if section:
