@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/mitm_network.dart';
+import 'package:fl_clash/core/desktop/privilege.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/views/config/override.dart';
 import 'package:fl_clash/views/config/tun.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -141,19 +145,6 @@ class Ipv6Item extends ConsumerWidget {
   }
 }
 
-class AutoSetSystemDnsItem extends ConsumerWidget {
-  const AutoSetSystemDnsItem({super.key});
-
-  @override
-  Widget build(BuildContext context, ref) {
-    return _networkToggle(
-      title: (l) => l.autoSetSystemDns,
-      select: (state) => state.autoSetSystemDns,
-      update: (state, value) => state.copyWith(autoSetSystemDns: value),
-    );
-  }
-}
-
 class DNSHijackingItem extends ConsumerWidget {
   const DNSHijackingItem({super.key});
 
@@ -163,21 +154,6 @@ class DNSHijackingItem extends ConsumerWidget {
       title: (l) => l.dnsHijacking,
       select: (state) => state.dnsHijacking,
       update: (state, value) => state.copyWith(dnsHijacking: value),
-    );
-  }
-}
-
-class TunStackItem extends ConsumerWidget {
-  const TunStackItem({super.key});
-
-  @override
-  Widget build(BuildContext context, ref) {
-    return ConfigOptionsItem<TunStack>(
-      title: (l) => l.stackMode,
-      options: TunStack.values,
-      textBuilder: (stack) => stack.name,
-      selector: patchClashConfigProvider.select((state) => state.tun.stack),
-      onChanged: _tunWriter((state, value) => state.copyWith.tun(stack: value)),
     );
   }
 }
@@ -214,6 +190,7 @@ class InterfaceNameItem extends ConsumerWidget {
     return ConfigTextItem(
       title: (l) => l.interfaceName,
       maxLength: TextInputLimits.name,
+      keyboardType: TextInputType.url,
       selector: patchClashConfigProvider.select((state) => state.interfaceName),
       onChanged: _tunWriter(
         (state, value) => state.copyWith(interfaceName: value.trim()),
@@ -240,9 +217,16 @@ class BypassDomainItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, ref) {
+    final module = ref
+        .watch(mitmTakeoverProvider)
+        .value
+        ?.keys[MitmNetworkKey.bypassDomain];
     return ConfigListEditItem(
       title: (l) => l.bypassDomain,
+      subtitle: module == null ? null : (l) => l.mitmChangeReplacedBy(module),
       itemMaxLength: TextInputLimits.domain,
+      itemSubtitle: (item, l) =>
+          item == windowsLocalBypass ? l.bypassLocalWindowsOnly : null,
       selector: networkSettingProvider.select((state) => state.bypassDomain),
       onChanged: _networkWriter(
         (state, value) => state.copyWith(bypassDomain: value),
@@ -270,6 +254,44 @@ class RouteAddressItem extends ConsumerWidget {
   }
 }
 
+class PacModeItem extends ConsumerWidget {
+  const PacModeItem({super.key});
+
+  @override
+  Widget build(BuildContext context, ref) {
+    return _networkToggle(
+      title: (l) => l.pacMode,
+      select: (state) => state.pacMode,
+      update: (state, value) => state.copyWith(pacMode: value),
+    );
+  }
+}
+
+class PacScriptItem extends ConsumerWidget {
+  const PacScriptItem({super.key});
+
+  @override
+  Widget build(BuildContext context, ref) {
+    final title = context.appLocalizations.pacScript;
+    return ListItem(
+      title: Text(title),
+      onTap: () => showQuickEdit(
+        context,
+        title: title,
+        content: ref.read(networkSettingProvider).pacScript,
+        language: Language.javaScript,
+        apply: (content) => ref
+            .read(networkSettingProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                pacScript: content.trim().isEmpty ? defaultPacScript : content,
+              ),
+            ),
+      ),
+    );
+  }
+}
+
 class LoopbackItem extends StatelessWidget {
   const LoopbackItem({super.key});
 
@@ -278,10 +300,15 @@ class LoopbackItem extends StatelessWidget {
     return ListItem(
       title: Text(context.appLocalizations.loopback),
       onTap: () {
-        windows?.runas(
-          '"${join(dirname(Platform.resolvedExecutable), "EnableLoopback.exe")}"',
-          '',
-        );
+        final win = windows;
+        if (win != null) {
+          unawaited(
+            win.runas(
+              '"${join(dirname(Platform.resolvedExecutable), "EnableLoopback.exe")}"',
+              '',
+            ),
+          );
+        }
       },
     );
   }
@@ -345,7 +372,7 @@ class _NumberItem extends ConsumerWidget {
 
 // Android's VPN service starts from these rows; the desktop TUN takes the
 // same keys as overrides, so a profile's own values apply unless picked.
-List<Widget> tunItems({required bool isMipsStack}) {
+List<Widget> tunItems() {
   return [
     _NumberItem(
       title: (l) => 'MTU',
@@ -354,18 +381,18 @@ List<Widget> tunItems({required bool isMipsStack}) {
       select: (state) => state.tun.mtu,
       update: (state, value) => state.copyWith.tun(mtu: value),
     ),
-    if (isMipsStack)
-      ConfigOptionsItem<String>(
-        title: (l) => l.congestionController,
-        options: congestionControllers,
-        textBuilder: (value) => value,
-        selector: patchClashConfigProvider.select(
-          (state) => state.tun.congestionController,
-        ),
-        onChanged: _tunWriter(
-          (state, value) => state.copyWith.tun(congestionController: value),
-        ),
+    ConfigOptionsItem<String>(
+      title: (l) => l.congestionController,
+      options: congestionControllers,
+      available: tunCongestionAvailable,
+      textBuilder: (value) => value,
+      selector: patchClashConfigProvider.select(
+        (state) => state.tun.congestionController,
       ),
+      onChanged: _tunWriter(
+        (state, value) => state.copyWith.tun(congestionController: value),
+      ),
+    ),
     const BypassPrivateRouteItem(),
     const RouteAddressItem(),
     ConfigListEditItem(
@@ -398,15 +425,7 @@ class TunSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final appLocalizations = context.appLocalizations;
     if (!isDesktop) {
-      final isMipsStack = ref.watch(
-        patchClashConfigProvider.select(
-          (state) => state.tun.stack == TunStack.mips,
-        ),
-      );
-      return generateSection(
-        title: appLocalizations.tun,
-        items: tunItems(isMipsStack: isMipsStack),
-      );
+      return generateSection(title: appLocalizations.tun, items: tunItems());
     }
     return OverrideSection(
       title: appLocalizations.tun,
@@ -454,15 +473,11 @@ List<Widget> outboundItems({required bool isDesktop, required bool isLinux}) {
 
 List<Widget> networkOptionsItems({
   required bool isDesktop,
-  required bool isMacOS,
   required bool isCustomInterfaceName,
 }) {
   return [
     if (isDesktop) const TUNItem(),
-    if (isMacOS) const AutoSetSystemDnsItem(),
-    const TunStackItem(),
-    // mihomo's DefaultSocketHook ignores interface-name on Android
-    // (core/lib.go installHooks, vendored dialer.go), so these rows only
+    // makeRealProfileTask drops interface-name on Android, so these rows only
     // apply on desktop.
     if (isDesktop) ...[
       const InterfaceNameModeItem(),
@@ -503,17 +518,21 @@ class VpnSections extends ConsumerWidget {
   }
 }
 
-class SystemProxySection extends StatelessWidget {
+class SystemProxySection extends ConsumerWidget {
   const SystemProxySection({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
+    final pacMode = ref.watch(
+      networkSettingProvider.select((state) => state.pacMode),
+    );
     return generateSection(
       title: appLocalizations.system,
       items: [
         const SystemProxyItem(),
-        const BypassDomainItem(),
+        const PacModeItem(),
+        if (pacMode) const PacScriptItem() else const BypassDomainItem(),
         if (system.isWindows) const LoopbackItem(),
       ],
     );
@@ -535,7 +554,6 @@ class NetworkOptionsSection extends ConsumerWidget {
       title: appLocalizations.options,
       items: networkOptionsItems(
         isDesktop: system.isDesktop,
-        isMacOS: system.isMacOS,
         isCustomInterfaceName: isCustomInterfaceName,
       ),
       footer: system.isDesktop ? appLocalizations.tunDesc : null,
@@ -549,7 +567,7 @@ class NetworkListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+      padding: context.listInsets.page().copyWith(
         top: context.sectionsTopPadding,
         bottom: 16 + context.bottomInset,
       ),
