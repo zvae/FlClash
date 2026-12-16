@@ -16,7 +16,7 @@ Everything the release pipeline needs lives in this directory, so none of it mix
 | `release_names.py` | single source of truth for artifact names, shared by `apply.py` and `manifest.py` |
 | `make-signing-material.sh` | one-time generator for the Android keystore and the Windows and macOS certificates |
 
-`.github/workflows/release.yaml` runs the pipeline: daily at 03:17 UTC, or by hand with an optional upstream tag and a
+`.github/workflows/release.yaml` runs the pipeline: daily at 02:17 UTC, or by hand with an optional upstream tag and a
 dry-run switch.
 
 The workflow must live on the repository's default branch: GitHub only schedules workflows from the default branch and
@@ -33,7 +33,7 @@ workflow analyzes the branded commit, tests its update names, and builds and ver
 
 The release tag is the upstream tag, byte for byte. Nothing is prefixed, suffixed, or rebuilt from a version number.
 
-- The upstream tag and its commit are resolved from `chen08209/FlClash`.
+- The upstream tag and its commit are resolved from `concord-net/FlClash`.
 - If this repository already has a release for that tag, the run stops and publishes nothing. A released version never
   gains different binaries.
 - If the tag exists without a release, the tag is inspected instead of replaced: a tag this pipeline created carries an
@@ -44,6 +44,18 @@ The release tag is the upstream tag, byte for byte. Nothing is prefixed, suffixe
 The tag points at a release commit whose parent is the upstream commit: the upstream tree plus this directory. The
 generated source archive therefore matches the built binaries, and each artifact records both the upstream commit and
 the release commit.
+
+## Upstream compatibility and fork patches
+
+Release builds from v0.9.6 use Concord. Preparation restores every upstream gitlink after staging, including
+`concord` and `plugins/prism_ui`, rather than assuming a Go core path. Builds fetch the checksum-pinned CA bundle
+and use the Flutter, Go and NDK versions from the selected upstream release. Windows also needs NASM for BoringSSL.
+
+`release_source.py patch` applies only the patches matching the upstream pubspec version, before creating the mirror
+commit. A patch that no longer applies fails preparation. `patches/v0.9.6-network-change.patch` preserves live
+connections when desktop network notifications include an enterprise VPN interface change (upstream issue #3259).
+The same fix lives on automation; its provider regression test runs on the exact branded sources before packaging.
+New upstream versions do not inherit this version-specific patch without review. Published tags and assets stay immutable.
 
 ## Branding
 
